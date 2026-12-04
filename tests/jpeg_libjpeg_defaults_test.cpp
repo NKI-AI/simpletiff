@@ -15,6 +15,7 @@
 // DecodeJpeg decodes with libjpeg's default settings, so its output matches
 // libtiff, OpenSlide and Pillow. Built only with the libjpeg backend.
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -134,6 +135,33 @@ TEST(JpegLibjpegDefaultsTest, ReusedContextMatchesLibjpegDefaults) {
     EXPECT_EQ(Decode(ctx, ycbcr), ReferenceDecode(ycbcr));
     EXPECT_EQ(Decode(ctx, rgb), ReferenceDecode(rgb));
   }
+}
+
+bool DecodeFails(DecodeContext& ctx, const std::vector<uint8_t>& data) {
+  int width = 0;
+  int height = 0;
+  std::vector<uint8_t> rgb;
+  return !DecodeJpeg(ctx, data, width, height, rgb, JpegDecodeOptions{});
+}
+
+// A fatal libjpeg error fails the decode instead of exiting the process (the
+// default error_exit), and the context still decodes afterwards.
+TEST(JpegLibjpegErrorsTest, DataThatIsNotAJpegFailsTheDecode) {
+  const auto jpeg = EncodeTestJpeg(/*ycbcr_420=*/true);
+  DecodeContext ctx;
+  // A tile whose bytes were zeroed: "Not a JPEG file: starts with 0x00 0x00".
+  EXPECT_TRUE(DecodeFails(ctx, std::vector<uint8_t>(jpeg.size(), 0)));
+  EXPECT_EQ(Decode(ctx, jpeg), ReferenceDecode(jpeg));
+}
+
+TEST(JpegLibjpegErrorsTest, CorruptHeaderFailsTheDecode) {
+  const auto jpeg = EncodeTestJpeg(/*ycbcr_420=*/true);
+  auto corrupt = jpeg;
+  // Keep the SOI marker, zero everything after it.
+  std::fill(corrupt.begin() + 2, corrupt.end(), 0);
+  DecodeContext ctx;
+  EXPECT_TRUE(DecodeFails(ctx, corrupt));
+  EXPECT_EQ(Decode(ctx, jpeg), ReferenceDecode(jpeg));
 }
 
 }  // namespace
