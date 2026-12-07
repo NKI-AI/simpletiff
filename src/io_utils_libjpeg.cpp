@@ -79,6 +79,16 @@ void SilentJpegOutputMessage(j_common_ptr cinfo) {
   std::longjmp(*static_cast<std::jmp_buf*>(cinfo->client_data), 1);
 }
 
+// libjpeg only warns on corrupt entropy-coded data ("Corrupt JPEG data:
+// premature end of data segment", a missing restart marker, ...) and fills the
+// rest of the image with grey. Fail the decode instead, as OpenSlide does, so a
+// damaged tile is not returned as if it were image data.
+void FailOnJpegWarning(j_common_ptr cinfo, int msg_level) {
+  if (msg_level < 0) {
+    JumpToDecodeJpeg(cinfo);
+  }
+}
+
 void EnsureJpegDecompressor(DecodeContext& ctx) {
   // Lazily create + reuse the decompressor: setup is expensive and the
   // calling tile executor reuses one DecodeContext per worker thread.
@@ -90,6 +100,7 @@ void EnsureJpegDecompressor(DecodeContext& ctx) {
     jpeg_create_decompress(ctx.jpeg_cinfo);
     // Only after creation: DecodeJpeg sets the jump target for each decode.
     ctx.jpeg_err->error_exit = JumpToDecodeJpeg;
+    ctx.jpeg_err->emit_message = FailOnJpegWarning;
   } else {
     jpeg_abort_decompress(ctx.jpeg_cinfo);
   }

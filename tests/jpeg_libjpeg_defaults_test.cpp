@@ -164,5 +164,38 @@ TEST(JpegLibjpegErrorsTest, CorruptHeaderFailsTheDecode) {
   EXPECT_EQ(Decode(ctx, jpeg), ReferenceDecode(jpeg));
 }
 
+// Corrupt scan data only makes libjpeg warn and fill the rest with grey; the
+// decode fails instead, and the context still decodes afterwards.
+TEST(JpegLibjpegErrorsTest, TruncatedScanDataFailsTheDecode) {
+  const auto jpeg = EncodeTestJpeg(/*ycbcr_420=*/true);
+  // Keep the headers and part of the scan, then end the image: "Corrupt JPEG
+  // data: premature end of data segment".
+  std::vector<uint8_t> truncated(
+      jpeg.begin(), jpeg.begin() + static_cast<std::ptrdiff_t>(jpeg.size() * 3 / 4));
+  truncated.push_back(0xFF);
+  truncated.push_back(0xD9);
+  DecodeContext ctx;
+  EXPECT_TRUE(DecodeFails(ctx, truncated));
+  EXPECT_EQ(Decode(ctx, jpeg), ReferenceDecode(jpeg));
+}
+
+// A stretch of zeroed scan data, as in a damaged file, behind intact headers.
+TEST(JpegLibjpegErrorsTest, ZeroedScanDataFailsTheDecode) {
+  const auto jpeg = EncodeTestJpeg(/*ycbcr_420=*/true);
+  auto segment_end = [&jpeg](size_t at) {
+    return at + 2 + (static_cast<size_t>(jpeg[at + 2]) << 8 | jpeg[at + 3]);
+  };
+  size_t sos = 2;
+  while (!(jpeg[sos] == 0xFF && jpeg[sos + 1] == 0xDA)) {
+    sos = segment_end(sos);
+  }
+  auto zeroed = jpeg;
+  std::fill(zeroed.begin() + static_cast<std::ptrdiff_t>(segment_end(sos)),
+            zeroed.end() - 2, 0);
+  DecodeContext ctx;
+  EXPECT_TRUE(DecodeFails(ctx, zeroed));
+  EXPECT_EQ(Decode(ctx, jpeg), ReferenceDecode(jpeg));
+}
+
 }  // namespace
 }  // namespace simpletiff
