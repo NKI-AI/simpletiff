@@ -81,8 +81,8 @@ void SilentJpegOutputMessage(j_common_ptr cinfo) {
 
 // libjpeg only warns on corrupt entropy-coded data ("Corrupt JPEG data:
 // premature end of data segment", a missing restart marker, ...) and fills the
-// rest of the image with grey. Fail the decode instead, as OpenSlide does, so a
-// damaged tile is not returned as if it were image data.
+// rest of the image with grey. Fail the decode instead, so a damaged tile is
+// not returned as if it were image data.
 void FailOnJpegWarning(j_common_ptr cinfo, int msg_level) {
   if (msg_level < 0) {
     JumpToDecodeJpeg(cinfo);
