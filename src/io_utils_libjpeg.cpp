@@ -20,6 +20,7 @@
 
 #include <jpeglib.h>
 
+#include <csetjmp>
 #include <span>
 #include <utility>
 #include <vector>
@@ -72,6 +73,12 @@ void SilentJpegOutputMessage(j_common_ptr cinfo) {
   (void)cinfo;  // Suppress all libjpeg warnings.
 }
 
+// libjpeg's default error_exit calls exit(). Jump back to DecodeJpeg instead,
+// so a tile that cannot be decoded fails that decode, not the whole process.
+[[noreturn]] void JumpToDecodeJpeg(j_common_ptr cinfo) {
+  std::longjmp(*static_cast<std::jmp_buf*>(cinfo->client_data), 1);
+}
+
 void EnsureJpegDecompressor(DecodeContext& ctx) {
   // Lazily create + reuse the decompressor: setup is expensive and the
   // calling tile executor reuses one DecodeContext per worker thread.
@@ -81,6 +88,8 @@ void EnsureJpegDecompressor(DecodeContext& ctx) {
     ctx.jpeg_cinfo->err = jpeg_std_error(ctx.jpeg_err);
     ctx.jpeg_err->output_message = SilentJpegOutputMessage;
     jpeg_create_decompress(ctx.jpeg_cinfo);
+    // Only after creation: DecodeJpeg sets the jump target for each decode.
+    ctx.jpeg_err->error_exit = JumpToDecodeJpeg;
   } else {
     jpeg_abort_decompress(ctx.jpeg_cinfo);
   }
@@ -97,6 +106,15 @@ bool DecodeJpeg(DecodeContext& ctx, std::span<const uint8_t> jpeg_data,
 
   EnsureJpegDecompressor(ctx);
   jpeg_decompress_struct& cinfo = *ctx.jpeg_cinfo;
+
+  // Fatal libjpeg errors (e.g. "Not a JPEG file") land here. Nothing below
+  // creates an object with a destructor that the jump would skip.
+  std::jmp_buf on_error;
+  cinfo.client_data = &on_error;
+  if (setjmp(on_error)) {
+    jpeg_abort_decompress(&cinfo);
+    return false;
+  }
 
   jpeg_mem_src(&cinfo, const_cast<uint8_t*>(jpeg_data.data()),
                static_cast<size_t>(jpeg_data.size()));
