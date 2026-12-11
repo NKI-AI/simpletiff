@@ -16,6 +16,7 @@ if gtest_dep.found()
     'ccitt_test' : '../src/ccitt_test.cpp',
     'jpeg2000_sycc_pack_test' : 'jpeg2000_sycc_pack_test.cpp',
     'jpeg2000_ycbcr8_test' : 'jpeg2000_ycbcr8_test.cpp',
+    'jpeg2000_ycbcr8_writer_test' : 'jpeg2000_ycbcr8_writer_test.cpp',
   }
 
   # Compares against libjpeg directly, so only with that backend.
