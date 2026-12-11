@@ -520,180 +520,163 @@ Result<void> PackInterleaved(const opj_image_t& image, bool file_big_endian,
   const size_t maxh = static_cast<size_t>(image.comps[0].h);
   const auto* y0 = y;
 
-  const bool is_420 = (image.comps[0].dx == 1) && (image.comps[1].dx == 2) &&
-                      (image.comps[2].dx == 2) && (image.comps[0].dy == 1) &&
-                      (image.comps[1].dy == 2) && (image.comps[2].dy == 2);
-  const bool is_422 = (image.comps[0].dx == 1) && (image.comps[1].dx == 2) &&
-                      (image.comps[2].dx == 2) && (image.comps[0].dy == 1) &&
-                      (image.comps[1].dy == 1) && (image.comps[2].dy == 1);
-  const bool is_444 = (image.comps[0].dx == 1) && (image.comps[1].dx == 1) &&
-                      (image.comps[2].dx == 1) && (image.comps[0].dy == 1) &&
-                      (image.comps[1].dy == 1) && (image.comps[2].dy == 1);
+  // The sampling patterns below call `put(pixel_index, y, cb, cr)` for each
+  // output pixel. 8-bit output from 8-bit components (e.g. Aperio 33003) uses
+  // a writer specialised for it, with the same tables and clamping as
+  // `sycc_to_rgb` and `write_rgb`, but without their per-sample branches.
+  const auto convert = [&](const auto& put) -> Result<void> {
+    const bool is_420 = (image.comps[0].dx == 1) && (image.comps[1].dx == 2) &&
+                        (image.comps[2].dx == 2) && (image.comps[0].dy == 1) &&
+                        (image.comps[1].dy == 2) && (image.comps[2].dy == 2);
+    const bool is_422 = (image.comps[0].dx == 1) && (image.comps[1].dx == 2) &&
+                        (image.comps[2].dx == 2) && (image.comps[0].dy == 1) &&
+                        (image.comps[1].dy == 1) && (image.comps[2].dy == 1);
+    const bool is_444 = (image.comps[0].dx == 1) && (image.comps[1].dx == 1) &&
+                        (image.comps[2].dx == 1) && (image.comps[0].dy == 1) &&
+                        (image.comps[1].dy == 1) && (image.comps[2].dy == 1);
 
-  if (is_444) {
-    for (size_t i = 0; i < pixels; ++i) {
-      uint32_t rr = 0, gg = 0, bb = 0;
-      sycc_to_rgb(y[i], cb[i], cr[i], rr, gg, bb);
-      write_rgb(i, rr, gg, bb);
+    if (is_444) {
+      for (size_t i = 0; i < pixels; ++i) {
+        put(i, y[i], cb[i], cr[i]);
+      }
+      return Result<void>();
     }
-    return Result<void>();
+
+    if (is_422) {
+      const size_t offx = static_cast<size_t>(image.x0) & 1u;
+      const size_t loopmaxw = maxw - offx;
+
+      for (size_t i = 0; i < maxh; ++i) {
+        size_t j = 0;
+
+        if (offx > 0u) {
+          put(static_cast<size_t>(y - y0), *y, 0, 0);
+          ++y;
+        }
+
+        for (j = 0; j < (loopmaxw & ~(size_t)1u); j += 2u) {
+          {
+            put(static_cast<size_t>(y - y0), *y, *cb, *cr);
+            ++y;
+          }
+          {
+            put(static_cast<size_t>(y - y0), *y, *cb, *cr);
+            ++y;
+          }
+          ++cb;
+          ++cr;
+        }
+
+        if (j < loopmaxw) {
+          put(static_cast<size_t>(y - y0), *y, *cb, *cr);
+          ++y;
+          ++cb;
+          ++cr;
+        }
+      }
+      return Result<void>();
+    }
+
+    if (is_420) {
+      const size_t offx = static_cast<size_t>(image.x0) & 1u;
+      const size_t loopmaxw = maxw - offx;
+      const size_t offy = static_cast<size_t>(image.y0) & 1u;
+      const size_t loopmaxh = maxh - offy;
+
+      if (offy > 0u) {
+        for (size_t j = 0; j < maxw; ++j) {
+          put(static_cast<size_t>(y - y0), *y, 0, 0);
+          ++y;
+        }
+      }
+
+      size_t i = 0;
+      for (i = 0u; i < (loopmaxh & ~(size_t)1u); i += 2u) {
+        size_t j = 0;
+        const auto* ny = y + maxw;
+
+        if (offx > 0u) {
+          {
+            put(static_cast<size_t>(y - y0), *y, 0, 0);
+            ++y;
+          }
+          {
+            put(static_cast<size_t>(ny - y0), *ny, *cb, *cr);
+            ++ny;
+          }
+        }
+
+        for (j = 0u; j < (loopmaxw & ~(size_t)1u); j += 2u) {
+          for (int k = 0; k < 2; ++k) {
+            put(static_cast<size_t>(y - y0), *y, *cb, *cr);
+            ++y;
+          }
+          for (int k = 0; k < 2; ++k) {
+            put(static_cast<size_t>(ny - y0), *ny, *cb, *cr);
+            ++ny;
+          }
+          ++cb;
+          ++cr;
+        }
+
+        if (j < loopmaxw) {
+          {
+            put(static_cast<size_t>(y - y0), *y, *cb, *cr);
+            ++y;
+          }
+          {
+            put(static_cast<size_t>(ny - y0), *ny, *cb, *cr);
+            ++ny;
+          }
+          ++cb;
+          ++cr;
+        }
+
+        // Match OpenJPEG pointer arithmetic: y ends up at the start of the next
+        // row after ny; then skip one more row to move to the next 2-row block.
+        y += maxw;
+      }
+
+      if (i < loopmaxh) {
+        size_t j = 0;
+        for (j = 0u; j < (maxw & ~(size_t)1u); j += 2u) {
+          for (int k = 0; k < 2; ++k) {
+            put(static_cast<size_t>(y - y0), *y, *cb, *cr);
+            ++y;
+          }
+          ++cb;
+          ++cr;
+        }
+        if (j < maxw) {
+          put(static_cast<size_t>(y - y0), *y, *cb, *cr);
+        }
+      }
+
+      return Result<void>();
+    }
+    return AIFOCORE_MAKE_STATUS(
+        aifocore::StatusCode::kUnimplemented,
+        "OpenJPEG: SYCC subsampling pattern is not supported");
+  };
+
+  if (prec == 8 && expected_bits_per_sample == 8) {
+    uint8_t* const dst = out.data();
+    return convert([&](size_t pixel_index, int yv, int cbv, int crv) {
+      const uint8_t c0 = static_cast<uint8_t>(yv);
+      const uint8_t c1 = static_cast<uint8_t>(cbv);
+      const uint8_t c2 = static_cast<uint8_t>(crv);
+      const int g_chroma = (kYcc.g_cb[c1] + kYcc.g_cr[c2]) >> 16;
+      uint8_t* const px = dst + pixel_index * 3;
+      px[0] = static_cast<uint8_t>(std::clamp(c0 + kYcc.r_cr[c2], 0, 255));
+      px[1] = static_cast<uint8_t>(std::clamp(c0 + g_chroma, 0, 255));
+      px[2] = static_cast<uint8_t>(std::clamp(c0 + kYcc.b_cb[c1], 0, 255));
+    });
   }
-
-  if (is_422) {
-    const size_t offx = static_cast<size_t>(image.x0) & 1u;
-    const size_t loopmaxw = maxw - offx;
-
-    for (size_t i = 0; i < maxh; ++i) {
-      size_t j = 0;
-
-      if (offx > 0u) {
-        const size_t idx = static_cast<size_t>(y - y0);
-        uint32_t rr = 0, gg = 0, bb = 0;
-        sycc_to_rgb(*y, 0, 0, rr, gg, bb);
-        write_rgb(idx, rr, gg, bb);
-        ++y;
-      }
-
-      for (j = 0; j < (loopmaxw & ~(size_t)1u); j += 2u) {
-        {
-          const size_t idx = static_cast<size_t>(y - y0);
-          uint32_t rr = 0, gg = 0, bb = 0;
-          sycc_to_rgb(*y, *cb, *cr, rr, gg, bb);
-          write_rgb(idx, rr, gg, bb);
-          ++y;
-        }
-        {
-          const size_t idx = static_cast<size_t>(y - y0);
-          uint32_t rr = 0, gg = 0, bb = 0;
-          sycc_to_rgb(*y, *cb, *cr, rr, gg, bb);
-          write_rgb(idx, rr, gg, bb);
-          ++y;
-        }
-        ++cb;
-        ++cr;
-      }
-
-      if (j < loopmaxw) {
-        const size_t idx = static_cast<size_t>(y - y0);
-        uint32_t rr = 0, gg = 0, bb = 0;
-        sycc_to_rgb(*y, *cb, *cr, rr, gg, bb);
-        write_rgb(idx, rr, gg, bb);
-        ++y;
-        ++cb;
-        ++cr;
-      }
-    }
-    return Result<void>();
-  }
-
-  if (is_420) {
-    const size_t offx = static_cast<size_t>(image.x0) & 1u;
-    const size_t loopmaxw = maxw - offx;
-    const size_t offy = static_cast<size_t>(image.y0) & 1u;
-    const size_t loopmaxh = maxh - offy;
-
-    if (offy > 0u) {
-      for (size_t j = 0; j < maxw; ++j) {
-        const size_t idx = static_cast<size_t>(y - y0);
-        uint32_t rr = 0, gg = 0, bb = 0;
-        sycc_to_rgb(*y, 0, 0, rr, gg, bb);
-        write_rgb(idx, rr, gg, bb);
-        ++y;
-      }
-    }
-
-    size_t i = 0;
-    for (i = 0u; i < (loopmaxh & ~(size_t)1u); i += 2u) {
-      size_t j = 0;
-      const auto* ny = y + maxw;
-
-      if (offx > 0u) {
-        {
-          const size_t idx = static_cast<size_t>(y - y0);
-          uint32_t rr = 0, gg = 0, bb = 0;
-          sycc_to_rgb(*y, 0, 0, rr, gg, bb);
-          write_rgb(idx, rr, gg, bb);
-          ++y;
-        }
-        {
-          const size_t idx = static_cast<size_t>(ny - y0);
-          uint32_t rr = 0, gg = 0, bb = 0;
-          sycc_to_rgb(*ny, *cb, *cr, rr, gg, bb);
-          write_rgb(idx, rr, gg, bb);
-          ++ny;
-        }
-      }
-
-      for (j = 0u; j < (loopmaxw & ~(size_t)1u); j += 2u) {
-        for (int k = 0; k < 2; ++k) {
-          const size_t idx = static_cast<size_t>(y - y0);
-          uint32_t rr = 0, gg = 0, bb = 0;
-          sycc_to_rgb(*y, *cb, *cr, rr, gg, bb);
-          write_rgb(idx, rr, gg, bb);
-          ++y;
-        }
-        for (int k = 0; k < 2; ++k) {
-          const size_t idx = static_cast<size_t>(ny - y0);
-          uint32_t rr = 0, gg = 0, bb = 0;
-          sycc_to_rgb(*ny, *cb, *cr, rr, gg, bb);
-          write_rgb(idx, rr, gg, bb);
-          ++ny;
-        }
-        ++cb;
-        ++cr;
-      }
-
-      if (j < loopmaxw) {
-        {
-          const size_t idx = static_cast<size_t>(y - y0);
-          uint32_t rr = 0, gg = 0, bb = 0;
-          sycc_to_rgb(*y, *cb, *cr, rr, gg, bb);
-          write_rgb(idx, rr, gg, bb);
-          ++y;
-        }
-        {
-          const size_t idx = static_cast<size_t>(ny - y0);
-          uint32_t rr = 0, gg = 0, bb = 0;
-          sycc_to_rgb(*ny, *cb, *cr, rr, gg, bb);
-          write_rgb(idx, rr, gg, bb);
-          ++ny;
-        }
-        ++cb;
-        ++cr;
-      }
-
-      // Match OpenJPEG pointer arithmetic: y ends up at the start of the next
-      // row after ny; then skip one more row to move to the next 2-row block.
-      y += maxw;
-    }
-
-    if (i < loopmaxh) {
-      size_t j = 0;
-      for (j = 0u; j < (maxw & ~(size_t)1u); j += 2u) {
-        for (int k = 0; k < 2; ++k) {
-          const size_t idx = static_cast<size_t>(y - y0);
-          uint32_t rr = 0, gg = 0, bb = 0;
-          sycc_to_rgb(*y, *cb, *cr, rr, gg, bb);
-          write_rgb(idx, rr, gg, bb);
-          ++y;
-        }
-        ++cb;
-        ++cr;
-      }
-      if (j < maxw) {
-        const size_t idx = static_cast<size_t>(y - y0);
-        uint32_t rr = 0, gg = 0, bb = 0;
-        sycc_to_rgb(*y, *cb, *cr, rr, gg, bb);
-        write_rgb(idx, rr, gg, bb);
-      }
-    }
-
-    return Result<void>();
-  }
-
-  return AIFOCORE_MAKE_STATUS(
-      aifocore::StatusCode::kUnimplemented,
-      "OpenJPEG: SYCC subsampling pattern is not supported");
+  return convert([&](size_t pixel_index, int yv, int cbv, int crv) {
+    uint32_t rr = 0, gg = 0, bb = 0;
+    sycc_to_rgb(yv, cbv, crv, rr, gg, bb);
+    write_rgb(pixel_index, rr, gg, bb);
+  });
 }
 
 }  // namespace
