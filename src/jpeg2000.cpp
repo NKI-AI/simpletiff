@@ -376,6 +376,42 @@ Result<void> PackInterleaved(const opj_image_t& image, bool file_big_endian,
   };
 
   if (!want_rgb) {
+    // Fast path for the common case (e.g. Aperio 33005, RGB): 8-bit components
+    // at full resolution, aligned with the image. Same values as the generic
+    // sampler below (comp.data[i], clamped to 255), without its per-sample
+    // offset arithmetic and divisions.
+    bool direct = expected_bits_per_sample == 8;
+    for (uint32_t c = 0; direct && c < out_samples; ++c) {
+      const auto& comp = image.comps[c];
+      direct = comp.dx == 1 && comp.dy == 1 && comp.x0 == image.x0 &&
+               comp.y0 == image.y0 && comp.w == width && comp.h == height;
+    }
+    if (direct) {
+      uint8_t* dst = out.data();
+      if (out_samples == 3) {
+        const OPJ_INT32* c0 = image.comps[0].data;
+        const OPJ_INT32* c1 = image.comps[1].data;
+        const OPJ_INT32* c2 = image.comps[2].data;
+        for (size_t i = 0; i < pixels; ++i) {
+          dst[3 * i + 0] = static_cast<uint8_t>(
+              std::min(static_cast<uint32_t>(c0[i]), 255u));
+          dst[3 * i + 1] = static_cast<uint8_t>(
+              std::min(static_cast<uint32_t>(c1[i]), 255u));
+          dst[3 * i + 2] = static_cast<uint8_t>(
+              std::min(static_cast<uint32_t>(c2[i]), 255u));
+        }
+      } else {
+        for (uint16_t c = 0; c < out_samples; ++c) {
+          const OPJ_INT32* src = image.comps[c].data;
+          for (size_t i = 0; i < pixels; ++i) {
+            dst[i * out_samples + c] = static_cast<uint8_t>(
+                std::min(static_cast<uint32_t>(src[i]), 255u));
+          }
+        }
+      }
+      return Result<void>();
+    }
+
     // Port of OpenJPEG's component upsampling semantics from
     // opj_decompress.c:upsample_image_components(). This differs from a naïve
     // clamp-based nearest-neighbor sampler because it accounts for component

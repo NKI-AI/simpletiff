@@ -14,6 +14,7 @@ if gtest_dep.found()
     'predictor_test' : '../src/predictor_test.cpp',
     'reader_test' : '../src/reader_test.cpp',
     'ccitt_test' : '../src/ccitt_test.cpp',
+    'jpeg2000_interleave_test' : 'jpeg2000_interleave_test.cpp',
     'jpeg2000_sycc_pack_test' : 'jpeg2000_sycc_pack_test.cpp',
     'jpeg2000_ycbcr8_test' : 'jpeg2000_ycbcr8_test.cpp',
   }
