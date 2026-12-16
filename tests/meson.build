@@ -17,6 +17,7 @@ if gtest_dep.found()
     'jpeg2000_interleave_test' : 'jpeg2000_interleave_test.cpp',
     'jpeg2000_sycc_pack_test' : 'jpeg2000_sycc_pack_test.cpp',
     'jpeg2000_ycbcr8_test' : 'jpeg2000_ycbcr8_test.cpp',
+    'jpeg2000_ycbcr8_writer_test' : 'jpeg2000_ycbcr8_writer_test.cpp',
   }
 
   # Compares against libjpeg directly, so only with that backend.
